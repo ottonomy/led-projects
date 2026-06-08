@@ -11,8 +11,8 @@
 #define DATA_PIN D10 // Chosen ESP32 pin
 #define LED_TYPE WS2812B
 #define COLOR_ORDER GRB
-#define NUM_LEDS 16        // <-- set total count in your chain!
-#define MAX_BRIGHTNESS 100 // out of 255
+#define NUM_LEDS 14        // <-- set total count in your chain!
+#define MAX_BRIGHTNESS 150 // out of 255
 #define FPS_LIMIT 120
 
 CRGB leds[NUM_LEDS];
@@ -36,25 +36,28 @@ struct Segment
   int16_t topIndex; // for ring: which LED (0..count-1) is physically "top"; for single: -1
   float pulsePhase; // 0..1 different phase per segment for subtle desync
   bool blinking;
-  uint8_t blinkPhase; // 0=idle, 1=closing, 2=opening
-  uint32_t blinkStartMs;
   uint16_t blinkDurMs; // randomized 400..700 at start of blink
   uint32_t nextBlinkAtMs;
 
   Segment(SegType t, uint16_t s, uint16_t c, int16_t top, float phase,
-          bool blink = false, uint8_t blinkPh = 0, uint32_t blinkStart = 0,
-          uint16_t blinkDur = 500, uint32_t nextBlink = 0)
+          bool blink = false, uint16_t blinkDur = 500, uint32_t nextBlink = 0)
       : type(t), start(s), count(c), topIndex(top), pulsePhase(phase),
-        blinking(blink), blinkPhase(blinkPh), blinkStartMs(blinkStart),
-        blinkDurMs(blinkDur), nextBlinkAtMs(nextBlink) {}
+        blinking(blink), blinkDurMs(blinkDur), nextBlinkAtMs(nextBlink) {}
 };
 
 // ----- EDIT THIS: describe your actual wired order as segments -----
 // Example: three rings (7, 16, 16) and a few singles sprinkled in.
 Segment segments[] = {
     // type, start, count, topIndex, pulsePhase
-    {SEG_RING, 0, 16, 0, 0.00f},
-    {SEG_RING, 16, 16, 0, 0.25f},
+
+    // Meggie's Bag
+    {SEG_RING, 0, 7, 2, 0.00f},
+    {SEG_RING, 7, 7, 2, 0.15f},
+
+    // Nate's Jacket
+    // {SEG_RING, 0, 16, 1, 0.00f},
+    // {SEG_RING, 15, 16, 12, 0.15f},
+
 };
 const uint8_t NUM_SEGMENTS = sizeof(segments) / sizeof(segments[0]);
 
@@ -69,16 +72,16 @@ float ringY[NUM_LEDS]; // only meaningful for LEDs that belong to a ring (safe o
 
 // 10 scenes, each a pair of colors (A,B). Customize freely.
 const CRGB SCENES[10][2] = {
-    {CRGB(255, 80, 40), CRGB(10, 10, 60)},  // warm sunset → deep indigo
-    {CRGB(0, 180, 255), CRGB(0, 0, 40)},    // aqua → navy
-    {CRGB(255, 40, 160), CRGB(40, 0, 80)},  // magenta → purple
-    {CRGB(120, 255, 80), CRGB(10, 40, 10)}, // spring green → dark moss
-    {CRGB(255, 200, 0), CRGB(40, 10, 0)},   // gold → brownish
-    {CRGB(255, 120, 0), CRGB(0, 0, 0)},     // amber → black
-    {CRGB(0, 255, 200), CRGB(0, 20, 20)},   // mint → deep teal
-    {CRGB(160, 0, 255), CRGB(5, 0, 15)},    // violet → near black
-    {CRGB(255, 0, 80), CRGB(30, 0, 10)},    // hot pink → maroon
-    {CRGB(0, 140, 255), CRGB(0, 0, 0)},     // sky blue → black
+    {CRGB(255, 80, 40), CRGB(0, 180, 255)},   // orange → cyan
+    {CRGB(255, 40, 160), CRGB(120, 255, 80)}, // magenta → lime
+    {CRGB(255, 200, 0), CRGB(0, 255, 200)},   // yellow → mint
+    {CRGB(160, 0, 255), CRGB(255, 0, 80)},    // violet → hot pink
+    {CRGB(0, 140, 255), CRGB(255, 120, 0)},   // blue → amber
+    {CRGB(0, 255, 200), CRGB(255, 40, 160)},  // mint → magenta
+    {CRGB(255, 80, 40), CRGB(120, 255, 80)},  // orange → lime
+    {CRGB(255, 200, 0), CRGB(160, 0, 255)},   // yellow → violet
+    {CRGB(0, 180, 255), CRGB(255, 0, 80)},    // cyan → hot pink
+    {CRGB(255, 120, 0), CRGB(0, 255, 200)},   // amber → mint
 };
 
 const uint16_t SCENE_HOLD_MS = 14000; // hold per scene
@@ -92,13 +95,13 @@ uint32_t sceneStartMs = 0;
 /////////////////////////////
 
 // Global pulse (segments get a phase offset)
-const float PULSE_PERIOD_MS = 7000.0f; // slow, ~7s
+const float PULSE_PERIOD_MS = 6000.0f; // slow, ~6s
 
 // Ring blink scheduling
-const uint16_t BLINK_MIN_MS = 5000; // every 5–10s pick a ring
-const uint16_t BLINK_MAX_MS = 10000;
-const uint16_t BLINK_DUR_MIN = 200;
-const uint16_t BLINK_DUR_MAX = 500;
+const uint16_t BLINK_MIN_MS = 8000;
+const uint16_t BLINK_MAX_MS = 16000;
+const uint16_t BLINK_DUR_MIN = 500; // 500
+const uint16_t BLINK_DUR_MAX = 700; // 700
 
 // Utility
 uint32_t lastFrameMs = 0;
@@ -203,15 +206,35 @@ void computeLayoutY()
 ///////////////////////////////////
 void scheduleNextBlink(uint32_t nowMs)
 {
-  // Pick any ring segment at random
-  // (You can bias which ring blinks more often if you wish.)
-  // Also assign each ring its own 'nextBlinkAtMs' initially.
+  // For each segment, schedule a blink if not already scheduled
   for (uint8_t s = 0; s < NUM_SEGMENTS; ++s)
   {
     Segment &seg = segments[s];
-    if (seg.type == SEG_RING && seg.nextBlinkAtMs == 0)
+    if (seg.type != SEG_RING)
+      continue;
+    if (seg.nextBlinkAtMs < nowMs)
     {
+      // Schedule a blink
       seg.nextBlinkAtMs = nowMs + randRange(BLINK_MIN_MS, BLINK_MAX_MS);
+
+      // Check the next segment in the array (wrap around)
+      // This doesn't work for more than two segments
+      // TODO: enable setting pairs of eyes
+      uint8_t nextIdx = (s + 1) % NUM_SEGMENTS;
+      Segment &nextSeg = segments[nextIdx];
+      if (nextSeg.type == SEG_RING && !nextSeg.blinking)
+      {
+        // 75% chance to synchronize blinks
+        if (randRange(0, 99) < 75)
+        {
+          Serial.println("Synchronizing blink for segments " + String(s) + " and " + String(nextIdx));
+          nextSeg.nextBlinkAtMs = seg.nextBlinkAtMs;
+        }
+        else
+        {
+          Serial.println("Not synchronizing blink for segments " + String(s) + " and " + String(nextIdx));
+        }
+      }
     }
   }
 }
@@ -222,9 +245,8 @@ void scheduleNextBlink(uint32_t nowMs)
 void startBlink(Segment &seg, uint32_t nowMs)
 {
   seg.blinking = true;
-  seg.blinkPhase = 1; // closing first
-  seg.blinkStartMs = nowMs;
   seg.blinkDurMs = randRange(BLINK_DUR_MIN, BLINK_DUR_MAX);
+  seg.nextBlinkAtMs = nowMs; // start of blink
 }
 
 /////////////////////
@@ -243,7 +265,7 @@ void setup()
 
   // Seed RNG
   esp_fill_random(&currentScene, 1); // just to stir entropy
-  delay(1);
+  delay(100);
   // schedule first scene
   sceneStartMs = millis();
 
@@ -316,41 +338,37 @@ float eyelidMaskForLED(const Segment &seg, uint32_t nowMs, uint16_t globalIdx)
   if (!seg.blinking || seg.type != SEG_RING)
     return 1.0f;
 
-  uint32_t dt = nowMs - seg.blinkStartMs;
-  float p = (float)dt / (float)seg.blinkDurMs; // 0..1 (or beyond)
-  p = constrain(p, 0.0f, 1.0f);
-
+  uint32_t dt = nowMs - seg.nextBlinkAtMs;
   float y = ringY[globalIdx]; // 0 (bottom) .. 1 (top)
+  float feather = 0.08f;
 
-  if (seg.blinkPhase == 1)
+  // Blink is split into three phases: closing (2/5), closed (1/5), opening (2/5)
+  float pl = seg.blinkDurMs / 5.0f;
+  if (dt < pl * 2.0f)
   {
-    // Closing: top → bottom goes to black.
-    // When progress=0, mask=1 (no black). When progress=1, all black.
-    float progress = p;
-    // LEDs with y >= 1-progress stay lit; y < 1-progress go black
-    // Make it soft at the edge with a small feather
-    float edge = 1.0f - progress;
-    float feather = 0.08f;
-    if (y < edge - feather)
-      return 0.0f;
-    if (y > edge + feather)
+    // Closing phase
+    float p = 1 - dt / pl;
+    if (y < p - feather)
       return 1.0f;
-    // in feather zone: smoothstep
-    float u = (y - (edge - feather)) / (2 * feather);
-    return u; // 0..1
+    if (y > p + feather)
+      return 0.0f;
+    float u = abs(y - (p - feather)) / (2 * feather);
+    return constrain(u, 0.0f, 1.0f);
   }
-  else if (seg.blinkPhase == 2)
+  else if (dt < pl * 3.0f)
   {
-    // Opening: bottom → top turns back on.
-    float progress = p;
-    // LEDs with y <= progress light up first.
-    float edge = progress;
-    float feather = 0.08f;
-    if (y > edge + feather)
+    // Closed phase
+    return 0.0f;
+  }
+  else
+  {
+    // Opening phase
+    float p = (dt - pl * 4.0f) / (pl * 2.0f); // 0..1
+    if (y > p + feather)
       return 0.0f;
-    if (y < edge - feather)
+    if (y < p - feather)
       return 1.0f;
-    float u = 1.0f - (y - (edge - feather)) / (2 * feather);
+    float u = 1.0f - abs(y - (p - feather)) / (2 * feather);
     return constrain(u, 0.0f, 1.0f);
   }
   return 1.0f;
@@ -371,31 +389,18 @@ void render(uint32_t nowMs)
     if (seg.type != SEG_RING)
       continue;
 
-    if (!seg.blinking && seg.nextBlinkAtMs != 0 && nowMs >= seg.nextBlinkAtMs)
+    if (!seg.blinking && nowMs >= seg.nextBlinkAtMs)
     {
       startBlink(seg, nowMs);
     }
 
     if (seg.blinking)
     {
-      uint32_t dt = nowMs - seg.blinkStartMs;
+      uint32_t dt = nowMs - seg.nextBlinkAtMs;
       if (dt >= seg.blinkDurMs)
       {
-        if (seg.blinkPhase == 1)
-        {
-          // switch to opening
-          seg.blinkPhase = 2;
-          seg.blinkStartMs = nowMs;
-          // opening can be a hair faster for snappiness
-          seg.blinkDurMs = (uint16_t)((seg.blinkDurMs * 90) / 100);
-        }
-        else
-        {
-          // done
-          seg.blinking = false;
-          seg.blinkPhase = 0;
-          seg.nextBlinkAtMs = nowMs + randRange(BLINK_MIN_MS, BLINK_MAX_MS);
-        }
+        seg.blinking = false;
+        scheduleNextBlink(nowMs);
       }
     }
   }
